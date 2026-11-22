@@ -23,7 +23,7 @@ static unsigned changed,calls;
 static Draw last;
 static uint32_t expandFrame(const uint8_t*) {return changed;}
 static bool drawOk=true;
-static void drawFront(Draw how) {calls++;last=how;g_glassMatchesFront=drawOk;}
+static void drawFront(Draw how) {calls++;last=how;g_glassMatchesFront=drawOk;if(drawOk)g_firstFrameAllPixels=false;}
 struct Geometry {uint32_t bufferSize;};
 static uint8_t frontFb[8];
 static int g_hl;
@@ -43,8 +43,11 @@ int main() {
  g_glassMatchesFront=true;
  run(RefreshMode::Half);assert(calls==1 && last==Draw::Gc16All);
  run(RefreshMode::Full);assert(calls==1 && last==Draw::Clean);
- g_firstFrameAllPixels=true;run(RefreshMode::Fast);assert(calls==1 && last==Draw::Gc16All && !g_firstFrameAllPixels);
+ g_firstFrameAllPixels=true;run(RefreshMode::Fast);assert(calls==1 && last==Draw::Clean && !g_firstFrameAllPixels);
  g_resyncPending=true;run(RefreshMode::Fast);assert(calls==1 && last==Draw::Gc16All && !g_resyncPending);
+ // A failed first frame keeps the startup clean pending.
+ drawOk=false;g_firstFrameAllPixels=true;run(RefreshMode::Fast);assert(last==Draw::Clean && g_firstFrameAllPixels);
+ drawOk=true;run(RefreshMode::Fast);assert(last==Draw::Clean && !g_firstFrameAllPixels);
  g_basePending=true;changed=1;run(RefreshMode::Fast);assert(!g_basePending);
  g_started=false;run(RefreshMode::Fast);assert(calls==0);
  uint8_t image[8]={0xB1,0xF0};  // ink 11,1 then 15,0; the rest white
@@ -52,7 +55,7 @@ int main() {
  g_started=true;g_glassMatchesFront=true;
  // 16-level image: mapped into the front buffer, left pixel to the low nibble.
  g_basePending=true;calls=0;
- assert(driver.displayGray16Image(bus,image,true,false) && calls==1 && last==Draw::Gc16All && !g_basePending);
+ assert(driver.displayGray16Image(bus,image,true,false) && calls==1 && last==Draw::Clean && !g_basePending);
  assert(frontFb[0]==0xD4 && frontFb[1]==0xF0 && frontFb[2]==0xFF);
  assert(!driver.displayGray16Image(bus,nullptr,true,false) && calls==1);
  // fast: changed pixels only, and nothing at all for the image already up.
@@ -68,11 +71,14 @@ int main() {
  calls=0;assert(driver.displayGray16Image(bus,direct,true,true) && calls==1 && last==Draw::Tuned);
  assert(frontFb[0]==0xE4 && frontFb[1]==0xF0 && frontFb[2]==0xFF);
  assert(driver.displayGray16Image(bus,direct,true,false) && last==Draw::TunedClean);
- g_resyncPending=true;assert(driver.displayGray16Image(bus,direct,true,true) && last==Draw::Gc16All && !g_resyncPending);
+ // Startup and resync clean once with the table, leaving no deep ink behind.
+ g_resyncPending=true;assert(driver.displayGray16Image(bus,direct,true,true) && last==Draw::TunedClean && !g_resyncPending);
+ g_firstFrameAllPixels=true;assert(driver.displayGray16Image(bus,direct,true,true) && last==Draw::TunedClean && !g_firstFrameAllPixels);
  // Deep ink from an every-pixel built-in frame: the next image starts from a clear, even if unchanged.
  g_deepInk=true;calls=0;assert(driver.displayGray16Image(bus,direct,true,true) && calls==1 && last==Draw::TunedClean);
  g_deepInk=false;calls=0;assert(driver.displayGray16Image(bus,direct,true,true) && calls==0);
  g_tuned=false;
+ g_firstFrameAllPixels=true;assert(driver.displayGray16Image(bus,direct,true,true) && last==Draw::Clean && !g_firstFrameAllPixels);
  puts("EPDiy refresh policy: small/large changes, no-op, invalid baseline, cleanup, startup and 16-level image passed");
 }
 '''

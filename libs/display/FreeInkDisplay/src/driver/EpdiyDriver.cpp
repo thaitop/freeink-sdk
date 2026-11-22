@@ -36,14 +36,17 @@ constexpr const char* TAG = "epdiy_drv";
 EpdiyHighlevelState g_hl;
 bool g_started = false;
 bool g_resyncPending = false;
-// The boot clear leaves a faint ghost of a dark standing image (the sleep
-// cover), and a differential first frame never drives the pixels that stay
-// white. So the first frame after begin() drives every pixel (as Half) whatever
-// the wake reason; skipInitialResync() does not cancel it.
+// The glass still holds the sleep image at begin(). The first frame clears it
+// and draws every pixel from white (as Full) whatever the wake reason, so the
+// sleep image stays until the first real screen. It stays set until a frame
+// succeeds; skipInitialResync() does not cancel it.
 bool g_firstFrameAllPixels = false;
 // False after a failed draw: the glass then differs from the front buffer, so
 // an unchanged next frame must still be drawn.
 bool g_glassMatchesFront = false;
+// The last frame cleared the glass and drew the current front buffer from
+// white (lets deepSleep skip a second clean of the sleep image).
+bool g_lastFrameClean = false;
 // A grayscale base staged by displayGrayscaleBase() and not drawn yet, and the
 // refresh mode it asked for.
 bool g_basePending = false;
@@ -145,9 +148,9 @@ bool g_deepInk = false;
 enum class Draw : uint8_t {
   Gc16Reinforced,  // trimmed transitions with gentle black/white same-color reinforcement
   Gc16All,      // every pixel, unchanged ones included: cleans residue, flashes
-  Clean,        // black/white clear cycles, then every pixel from white (vendor's deep clean)
+  Clean,        // one black/white clear cycle, then every pixel from white
   Tuned,        // calibration table: changed pixels cleared to white, then driven to their level
-  TunedClean,   // clear cycles, then every pixel from white with the calibration table
+  TunedClean,   // one clear cycle, then every pixel from white with the calibration table
 };
 
 void drawFront(Draw how) {
@@ -172,7 +175,8 @@ void drawFront(Draw how) {
       case Draw::Tuned:
         return epd_hl_update_screen_full(&g_hl, MODE_GC16, temperature);
       case Draw::TunedClean: {
-        const enum EpdDrawError cleared = epd_clear_checked();
+        // One black/white cycle: a single flash, as other CrossPoint panels show.
+        const enum EpdDrawError cleared = epd_clear_once_checked();
         return cleared == EPD_DRAW_SUCCESS ? epd_hl_update_screen_from_white(&g_hl, MODE_GC16, temperature) : cleared;
       }
       case Draw::Gc16Reinforced:
@@ -182,7 +186,8 @@ void drawFront(Draw how) {
       case Draw::Gc16All:
         return epd_hl_update_screen_full(&g_hl, MODE_GC16, temperature);
       case Draw::Clean: {
-        const enum EpdDrawError cleared = epd_clear_checked();
+        // One black/white cycle: a single flash, as other CrossPoint panels show.
+        const enum EpdDrawError cleared = epd_clear_once_checked();
         return cleared == EPD_DRAW_SUCCESS ? epd_hl_update_screen_from_white(&g_hl, MODE_GC16, temperature) : cleared;
       }
     }
@@ -209,6 +214,8 @@ void drawFront(Draw how) {
           static_cast<unsigned>(err));
   g_glassMatchesFront = err == EPD_DRAW_SUCCESS;
   if (err == EPD_DRAW_SUCCESS) g_deepInk = how == Draw::Gc16All || how == Draw::Clean;
+  g_lastFrameClean = err == EPD_DRAW_SUCCESS && (how == Draw::Clean || how == Draw::TunedClean);
+  if (err == EPD_DRAW_SUCCESS) g_firstFrameAllPixels = false;
   if (err != EPD_DRAW_SUCCESS) LOG_ERR(TAG, "EPDiy update failed: 0x%x", static_cast<unsigned>(err));
 }
 
@@ -235,18 +242,9 @@ void EpdiyDriver::begin(EpdBus& bus) {
   g_hl = epd_hl_init(&MY_WAVEFORM);
   // Skip leading phases only when none of the selected transitions drive a pixel.
   epd_set_leading_skip(true);
-  // EPDiy assumes the glass starts white. Make it so, as the vendor firmware
-  // does at boot, so the first differential update has a true baseline. Not
-  // epd_fullclear(): it asserts on a draw error, which would reboot every boot.
+  // EPDiy assumes the glass starts white. The first frame clears it first (see
+  // g_firstFrameAllPixels), so no separate boot clear flashes the panel.
   epd_hl_set_all_white(&g_hl);
-  epd_poweron();
-  if (metalioplus::panelPowerGood()) {
-    const enum EpdDrawError err = epd_clear_checked();
-    if (err != EPD_DRAW_SUCCESS) LOG_ERR(TAG, "boot clear failed: 0x%x", static_cast<unsigned>(err));
-  } else {
-    LOG_ERR(TAG, "panel power failed; boot clear skipped");
-  }
-  epd_poweroff();
   g_firstFrameAllPixels = true;
 }
 
@@ -260,8 +258,9 @@ void EpdiyDriver::skipInitialResync() { g_resyncPending = false; }
 
 void EpdiyDriver::deepSleep(EpdBus& bus) {
   (void)bus;
-  // Match wake's clear and full GC16 redraw, using the completed sleep image.
-  if (g_started && g_glassMatchesFront) drawFront(Draw::Clean);
+  // Match wake's clear and full GC16 redraw, using the completed sleep image,
+  // unless the sleep image was itself drawn that way.
+  if (g_started && g_glassMatchesFront && !g_lastFrameClean) drawFront(Draw::Clean);
   epd_poweroff();
 }
 
@@ -277,9 +276,8 @@ void EpdiyDriver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, R
   // the changed ones left traces of earlier DU frames in areas that stayed white.
   Draw how = mode == RefreshMode::Full ? Draw::Clean : mode == RefreshMode::Half ? Draw::Gc16All : Draw::Gc16Reinforced;
   if (g_resyncPending || g_firstFrameAllPixels) {
-    how = Draw::Gc16All;
+    how = g_firstFrameAllPixels ? Draw::Clean : Draw::Gc16All;
     g_resyncPending = false;
-    g_firstFrameAllPixels = false;
   } else if (how == Draw::Gc16Reinforced && changed == 0 && g_glassMatchesFront) {
     return;  // nothing to drive; skip the TPS65185 power-up
   }
@@ -324,9 +322,8 @@ void EpdiyDriver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, cons
     if (g_baseMode == RefreshMode::Full) how = Draw::Clean;
     if (g_baseMode == RefreshMode::Half) how = Draw::Gc16All;
     if (g_resyncPending || g_firstFrameAllPixels) {
-      how = Draw::Gc16All;
+      how = g_firstFrameAllPixels ? Draw::Clean : Draw::Gc16All;
       g_resyncPending = false;
-      g_firstFrameAllPixels = false;
     }
     g_basePending = false;
   }
@@ -403,13 +400,15 @@ bool EpdiyDriver::displayGray16Image(EpdBus& bus, const uint8_t* levels, bool tu
     front[i] = next;
   }
   g_basePending = false;  // the image replaces any staged grayscale base
-  // With the calibration table a clean (not fast) image is drawn from a
-  // cleared screen, so its levels are the table's own.
-  Draw how = g_tuned ? (fast ? Draw::Tuned : Draw::TunedClean) : (fast ? Draw::Gc16Reinforced : Draw::Gc16All);
+  // A clean (not fast) image is drawn from a cleared screen: with the
+  // calibration table its levels are the table's own, and either way it is a
+  // single flash that deepSleep need not repeat.
+  Draw how = g_tuned ? (fast ? Draw::Tuned : Draw::TunedClean) : (fast ? Draw::Gc16Reinforced : Draw::Clean);
   if (g_resyncPending || g_firstFrameAllPixels) {
-    how = Draw::Gc16All;
+    // With the table, an every-pixel pass of the built-in one would leave deep
+    // ink and force a second clean on the next frame; clean once instead.
+    how = g_tuned ? Draw::TunedClean : g_firstFrameAllPixels ? Draw::Clean : Draw::Gc16All;
     g_resyncPending = false;
-    g_firstFrameAllPixels = false;
   } else if (g_tuned && g_deepInk) {
     how = Draw::TunedClean;
   } else if (fast && changed == 0 && g_glassMatchesFront) {

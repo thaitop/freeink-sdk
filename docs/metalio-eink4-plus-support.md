@@ -105,20 +105,23 @@ libs/display/epdiy`.
 
 | Mode | Waveform |
 |---|---|
-| Full | Black/white clear cycles, then GC16 on every pixel from white (the vendor's deep clean) |
+| Full | One black/white clear cycle, then GC16 on every pixel from white (a single flash) |
 | Half | GC16 on every pixel, unchanged ones included, which cleans the residue DU leaves |
 | Fast | DU on changed pixels; a change over a quarter of the screen runs GC16 on the changed pixels, because DU leaves a ghost |
 | Grayscale overlay | Two extra grey levels (EPDiy levels 3 and 5) written into the front buffer, drawn with GC16 on the changed pixels |
-| 16-level image | `displayGray16Image()`: GC16 on every pixel, or on the changed pixels when `fast` |
+| 16-level image | `displayGray16Image()`: as Full, or GC16 on the changed pixels when `fast` |
 
-At `begin()` the driver clears the glass with three black/white cycles, as the
-vendor firmware does, and the first frame after that drives every pixel with
-GC16 (as Half) whatever the consumer requests: a differential first frame never
-drives pixels that stay white, which left a ghost of the sleep image. A Fast
-frame that changes nothing is skipped without powering the panel. The TPS65185
-rails are dropped after every frame. Consumers should request Half when leaving
-grey content (a book page): a changed-pixels update left a ghost of the book in
-Home's grey areas.
+`begin()` does not touch the glass, so the sleep image stays up while the
+firmware starts. The first frame after it is drawn as Full whatever the
+consumer requests (a first 16-level image with the calibration table is drawn
+as a clean tuned image, as is a resync with the table): a differential first
+frame never drives pixels that stay white, which left a ghost of the sleep
+image. The flag stays set until a frame succeeds. `deepSleep()` cleans the
+sleep image the same way, unless its last frame already cleared the glass and
+drew from white. A Fast frame that changes nothing is
+skipped without powering the panel. The TPS65185 rails are dropped after every
+frame. Leaving grey content (a book page) with a changed-pixels update can leave
+a faint ghost in Home's grey areas; CrossPoint accepts that to avoid a flash.
 
 Grayscale reports `OverlayMasks` with strip uploads. The base must be displayed
 first; the planes are then applied to the front buffer the base left behind,
@@ -158,7 +161,7 @@ stand out against the rest. With the table in use a changed pixel is cleared
 to white and then driven to its level and unchanged grays are not driven, so each level's
 appearance depends on its own numbers alone. A clean (not fast) image is drawn
 from a cleared white screen. So is the first image after an every-pixel frame of
-the built-in table (the first frame after `begin()`, a Half or Full B/W frame):
+the built-in table (a Half or Full B/W frame):
 that ink is driven deeper than the table's clearing reaches and would otherwise
 stay as a ghost. A table longer than 64 frames is
 refused.
@@ -250,7 +253,7 @@ two-finger pinch, bezel, volume, confirm and power keys, SD access, battery
 percentage, charging state and USB presence across unplug and replug, RTC and
 NTP, frontlight steps and colour (and restore after wake), vibration,
 power-off and wake on battery and on USB (no boot screen on wake), auto-sleep,
-a ghost-free Home after leaving a book, and Wi-Fi file transfer.
+Home after leaving a book (a faint grey ghost can remain), and Wi-Fi file transfer.
 
 Not yet checked: the power-off fallback (`prepareKeyWake()`, the INT wake and
 the `powerKeyHeld()` re-sleep), which runs only if the switch fails to cut

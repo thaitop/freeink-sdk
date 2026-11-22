@@ -15,7 +15,7 @@ code=r"""
 #include <string>
 using EpdWaveform=int;
 static int g_hl,MY_WAVEFORM,fastWave;
-static bool g_started=true,g_glassMatchesFront=true,g_resyncPending,g_deepInk,powerGood=true;
+static bool g_started=true,g_glassMatchesFront=true,g_resyncPending,g_deepInk,g_lastFrameClean,g_firstFrameAllPixels,powerGood=true;
 static std::string calls;
 static const EpdWaveform* selected;
 enum EpdDrawError {EPD_DRAW_SUCCESS=0, EPD_DRAW_EMPTY_LINE_QUEUE=1, FAILED=2};
@@ -33,14 +33,20 @@ static void epd_hl_waveform(int*,const EpdWaveform* wave){selected=wave;}
 static EpdDrawError epd_hl_update_screen_full(int*,int,int){calls+='D';return drawError;}
 static EpdDrawError epd_hl_update_screen(int*,int,int){calls+='D';return drawError;}
 static EpdDrawError epd_hl_update_screen_from_white(int*,int,int){assert(selected==&MY_WAVEFORM);calls+='R';return drawError;}
-static EpdDrawError epd_clear_checked(){calls+='C';return clearError;}
+static EpdDrawError epd_clear_once_checked(){calls+='C';return clearError;}
 static int epd_last_leading_skip(){return 0;}
 struct EpdBus {};
 struct EpdiyDriver {void deepSleep(EpdBus&);};
 """+s[a:b]+s[c:d]+r"""
 int main(){
  EpdBus bus; EpdiyDriver driver;
- driver.deepSleep(bus);assert(calls=="+CR--" && g_glassMatchesFront);
+ driver.deepSleep(bus);assert(calls=="+CR--" && g_glassMatchesFront && g_lastFrameClean);
+ // The sleep image was already drawn with a clean: no second one.
+ calls.clear();driver.deepSleep(bus);assert(calls=="-");
+ // A tuned clean image also starts from a cleared screen.
+ calls.clear();g_lastFrameClean=false;drawFront(Draw::TunedClean);assert(g_lastFrameClean);
+ calls.clear();driver.deepSleep(bus);assert(calls=="-");
+ g_lastFrameClean=false;
  calls.clear();g_started=false;driver.deepSleep(bus);assert(calls=="-");
  calls.clear();g_started=true;g_glassMatchesFront=false;driver.deepSleep(bus);assert(calls=="-");
  calls.clear();g_glassMatchesFront=true;powerGood=false;driver.deepSleep(bus);
@@ -49,7 +55,8 @@ int main(){
  assert(calls=="+C--" && !g_glassMatchesFront);
  calls.clear();g_glassMatchesFront=true;clearError=EPD_DRAW_SUCCESS;drawError=FAILED;driver.deepSleep(bus);
  assert(calls=="+CR--" && !g_glassMatchesFront);
- puts("Sleep uses checked clear then full GC16 from white; invalid frames and failures handled");
+ assert(!g_lastFrameClean);
+ puts("Sleep uses one checked clear then full GC16 from white, skips it after a clean; failures handled");
 }
 """
 with tempfile.TemporaryDirectory(prefix="epdiy-sleep-") as tmp:
