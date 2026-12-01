@@ -38,6 +38,10 @@ constexpr gpio_num_t EXPANDER_INT_GPIO = GPIO_NUM_2;
 // ANA_SW analog switch: low routes the USB-C port to the OTG (UTMI) PHY for USB
 // mass storage, high to USB Serial/JTAG (vendor usb_virtual_disk.cc).
 constexpr int USB_SWITCH_GPIO = 36;
+// Bluetooth audio module AT control (vendor config.h BT_AUDIO_TX/RX_PIN, UART_NUM_1).
+constexpr int AUDIO_UART_PORT = 1;
+constexpr int AUDIO_UART_RX = 38;
+constexpr int AUDIO_UART_TX = 39;
 
 constexpr uint16_t OUTPUTS = (1u << PIN_TPS_VCOM_CTRL) | (1u << PIN_TPS_PWRUP) | (1u << PIN_TPS_WAKEUP) |
                              (1u << PIN_MOTOR) | (1u << PIN_AMP_ENABLE) | (1u << PIN_SCREEN_POWER) |
@@ -170,6 +174,9 @@ inline uint16_t readPressedKeys() {
   }
   return pressed;
 }
+
+// NS4150 speaker amplifier on P0.4, active high. Its rail (P1.4) stays on from ensureBooted().
+inline bool setAmplifier(bool enabled) { return ensureBooted() && setOutput(PIN_AMP_ENABLE, enabled); }
 
 inline void routeUsbToOtg(bool otg) {
   pinMode(USB_SWITCH_GPIO, OUTPUT);

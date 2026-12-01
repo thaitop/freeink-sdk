@@ -120,6 +120,9 @@ void PowerManager::powerDownRailsForSleep() {
     // Keep the shared display/SD rail up, as required by the vendor shutdown.
   }
 #endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (BoardConfig::isMetalioEInk4Plus()) metalioplus::setAmplifier(false);
+#endif
 #if FREEINK_DEVICE_WS397
   // The EPD rail is an AXP2101 LDO, not a GPIO, so holdRailOff() below cannot
   // reach it — drop it here or the panel stays powered all through deep sleep.

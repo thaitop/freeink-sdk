@@ -4,7 +4,11 @@
 #include <cstdio>
 using namespace freeink::metalio;
 int main() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  static_assert(FREEINK_CAP_AUDIO);
+#else
   static_assert(FREEINK_CAP_AUDIO && FREEINK_CAP_MIC && FREEINK_CAP_IMU);
+#endif
   assert(outputSample(INT16_MIN, 100) == INT32_MIN);
   assert(outputSample(INT16_MAX, 100) == 2147418112);
   assert(outputSample(12345, 0) == 0);
@@ -28,9 +32,29 @@ int main() {
     assert(txFake.deleted && rxFake.deleted && !audioBus().tx && !audioBus().rx);
   }
   failInitAt = 0;
+  // The module starts its I2S clocks only after acknowledging AT+MODE=1 (measured on
+  // the Plus: writes right after the command time out). No answer or an error fails.
+  uartModeReply = "";
+  const unsigned long ackStart = millis();
+  assert(!acquireAudio(&speaker, false));
+  assert(millis() - ackStart >= 1000 && !audioBus().tx && !audioBus().speaker);
+  uartModeReply = "ERROR\r\n";
+  assert(!acquireAudio(&speaker, false) && !audioBus().tx);
+  uartModeReply = "OK\r\nSET MODE 1\r\n";
   uartCommands.clear();
   assert(acquireAudio(&microphone, true));
   assert(uartCommands == "AT+RX=2\r\nAT+MODE=1\r\n");
+  assert(uartRxBuffer.find("SET MODE") == std::string::npos);  // the acknowledgement was read
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Vendor config.h for the Plus: UART1 TX39/RX38, I2S BCLK42 WS43 DOUT44 DIN45, amp on P0.4.
+  assert(uartPort == 1 && uartRx == 38 && uartTx == 39 && uartBaud == 115200);
+  assert(BoardConfig::ACTIVE.audio.bclk == 42 && BoardConfig::ACTIVE.audio.lrclk == 43 &&
+         BoardConfig::ACTIVE.audio.dout == 44 && BoardConfig::ACTIVE.mic.data == 45);
+  assert(moduleAmplifier(true) && (Wire.expander[2] & 0x10));
+  assert(moduleAmplifier(false) && !(Wire.expander[2] & 0x10));
+#else
+  assert(uartPort == 2 && uartRx == 47 && uartTx == 48 && uartBaud == 115200);
+#endif
   assert(acquireAudio(&microphone, true));
   assert(!acquireAudio(&other, true));
   failEnable = true;

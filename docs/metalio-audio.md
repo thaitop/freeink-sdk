@@ -1,8 +1,11 @@
 # Metalio speaker and microphone
 
-Select `FREEINK_DEVICE_METALIO_EINK4=1` and include the `AudioManager`,
-`Microphone` and `BoardConfig` libraries. Audio and microphone capabilities are
-enabled by default; either can be disabled with its `FREEINK_CAP_*` flag.
+Select `FREEINK_DEVICE_METALIO_EINK4=1` or `FREEINK_DEVICE_METALIO_EINK4_PLUS=1`
+and include the `AudioManager`, `Microphone` and `BoardConfig` libraries. Both
+boards carry the same module; only the pins and the expander differ (see each
+board's support page). On the E-Ink4, audio and microphone capabilities are
+enabled by default; on the Plus only audio is. Either can be changed with its
+`FREEINK_CAP_*` flag.
 
 ## Consumer API
 
@@ -64,7 +67,7 @@ void stopAudioBeforeSleep() {
 
 ## Hardware and implementation evidence
 
-The supplied `metalio-hw-test` sources establish:
+E-Ink4: the supplied `metalio-hw-test` sources establish:
 
 - `main/hal/metalio-e-ink-4/config.h`: BCLK6, WS43, ESP32 DOUT7, DIN17;
   UART2 TX48/RX47 at 115200 baud; 16 kHz input/output.
@@ -73,6 +76,11 @@ The supplied `metalio-hw-test` sources establish:
 - `main/hal/common/bt_audio_codec.cc`: slave Philips I²S with two 32-bit slots,
   software output gain and left-slot microphone conversion.
 - TCA9555 P0.1 low selects the ESP32 path; P0.4 enables the amplifier.
+
+E-Ink4-Plus: the vendor's `main/boards/metalio-e-ink4-plus/config.h` and
+`main/boards/common/audio/bluetooth/` use the same protocol and slot format with
+BCLK42, WS43, DOUT44, DIN45 and UART1 TX39/RX38. The NS4150 amplifier is on
+TCA9555 P0.4. There is no path-select bit; P0.1 is the panel PMIC's PWRUP line.
 
 The backend allocates TX and RX together, following ESP-IDF's
 [duplex I²S configuration](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/i2s.html).
@@ -90,9 +98,11 @@ Host tests cover slot conversion and clipping, ownership, both shutdown orders,
 initialization failures/retries, partial WAV reads and I²S writes, odd-length mono
 audio, stereo preservation, volume, rate rejection, microphone partial timeout,
 task creation failure, missing-clock timeout and stop while capture is active.
-An ESP32-S3 firmware linking both managers has also been built.
+The script also builds the audio and manager tests for the Plus. An ESP32-S3
+firmware linking both managers, and an ESP32-S31 firmware linking
+`AudioManager`, have also been built.
 
-Physical validation is pending: verify actual module clocks, speaker volume,
+Physical validation is pending on both boards: verify actual module clocks, speaker volume,
 microphone gain, simultaneous playback/capture, repeated start/stop and standby
 current. The module remains in its configured mode after SDK resources are
 released; the supplied code does not establish a module sleep command.

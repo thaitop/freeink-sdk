@@ -102,6 +102,8 @@
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include "MetalioEInk4PlusBoard.h"
 #endif
+// Boards whose speaker and microphone sit on the Metalio Bluetooth audio module (MetalioAudio.h).
+#define FREEINK_METALIO_AUDIO (FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #ifndef FREEINK_DEVICE_E1001
 #define FREEINK_DEVICE_E1001 0
 #endif
@@ -382,7 +384,7 @@
 #define FREEINK_CAP_COLOR (FREEINK_DEVICE_M5)
 #endif
 #ifndef FREEINK_CAP_AUDIO
-#define FREEINK_CAP_AUDIO (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_M5 || FREEINK_DEVICE_METALIO_EINK4)
+#define FREEINK_CAP_AUDIO (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_M5 || FREEINK_METALIO_AUDIO)
 #endif
 // Microphone capture (PDM or module I2S). Separate from FREEINK_CAP_AUDIO (output): the
 // Sticky has a PDM mic but no output codec. The Microphone lib compiles its
@@ -1920,7 +1922,8 @@ static_assert(PICCO.displayWidth / 8 * PICCO.displayHeight == 48000,
 // Input: BOOT (GPIO61) = confirm; volume +/- and the power key sit on the TCA9555
 // (P1.0/P1.1/P1.7) and are read in InputManager. FT6336U touch at 0x38 (INT=GPIO5,
 // reset on TCA P1.2) also reports the HOME/PREV/NEXT bezel keys below the glass.
-// Audio (BH1098G module) is not wired yet.
+// Speaker: BH1098G Bluetooth audio module, same protocol as the E-Ink4 (MetalioAudio.h);
+// I2S BCLK42 WS43 DOUT44 DIN45, UART1 TX39/RX38, amplifier on TCA9555 P0.4 (vendor config.h).
 // Panel x=0 is at the top of the device held upright and y=0 at its right edge,
 // which is the renderer's Portrait mapping, so the mount needs no flip.
 constexpr BoardProfile METALIO_EINK4_PLUS = {
@@ -1946,7 +1949,8 @@ constexpr BoardProfile METALIO_EINK4_PLUS = {
      PIN_UNASSIGNED, true, false, true, true},
     // Match vendor PWM timing and resolution.
     {6, 20000, 10, true, 7, false, 0, 10},
-    NO_AUDIO,
+    {AudioOutput::MetalioModule, 42, 43, 44, PIN_UNASSIGNED, PIN_UNASSIGNED, true, PIN_UNASSIGNED, PIN_UNASSIGNED,
+     PIN_UNASSIGNED, 0, PIN_UNASSIGNED},
     NO_LEDS,
     NO_FLIP,
     // SDMMC 4-bit on the S31's dedicated SDIO pads: CLK24 CMD25 D0=20 D1=21 D2=22 D3=23.
@@ -1954,7 +1958,9 @@ constexpr BoardProfile METALIO_EINK4_PLUS = {
     // BQ27220 gauge (0x55) on the shared bus SDA0/SCL1. The CX25601N charger (0x6B)
     // is read for charge and USB-input status only; its setup is left as the hardware has it.
     {0, 1, 400000, 0x55, 0x6B, 0, GaugeType::Bq27220, 0, ChargerType::Cx25601n},
-    NO_MIC,
+    // Module microphone on DIN45. MetalioAudio.h reads the shared bus's DIN from here;
+    // capture itself stays off (FREEINK_CAP_MIC) until a consumer needs it.
+    {MicInput::MetalioModule, 42, 45, PIN_UNASSIGNED, true},
     // PCF8563 RTC (0x51) and SC7A20H accelerometer (0x19) on the shared bus.
     {0, 1, 400000, 0x51, 0, 0x19, 0, RtcType::Pcf8563, ImuType::Sc7a20h},
     1.5f,  // uiScale: slightly smaller controls on the 4.7" 1216x684 panel
