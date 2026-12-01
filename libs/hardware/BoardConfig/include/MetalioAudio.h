@@ -5,11 +5,29 @@
 // writer may stream concurrently; end/powerDown must not race their own I/O.
 #include <BoardConfig.h>
 #include <HardwareSerial.h>
-#include <driver/i2s_std.h>
 #include <detail/MetalioPcm.h>
+#include <driver/i2s_std.h>
+
+#include <cstring>
 
 namespace freeink { namespace metalio {
 constexpr uint32_t AUDIO_RATE = 16000;
+
+// The E-Ink4 (S3) and the Plus (S31) carry the same module on different pins and
+// expanders. One MCU family per build, so the board is chosen at compile time.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+inline bool moduleBooted() { return metalioplus::ensureBooted(); }
+inline bool moduleAmplifier(bool on) { return metalioplus::setAmplifier(on); }
+constexpr int MODULE_UART_PORT = metalioplus::AUDIO_UART_PORT;
+constexpr int MODULE_UART_RX = metalioplus::AUDIO_UART_RX;
+constexpr int MODULE_UART_TX = metalioplus::AUDIO_UART_TX;
+#else
+inline bool moduleBooted() { return ensureBooted(); }
+inline bool moduleAmplifier(bool on) { return setAmplifier(on); }
+constexpr int MODULE_UART_PORT = AUDIO_UART_PORT;
+constexpr int MODULE_UART_RX = AUDIO_UART_RX;
+constexpr int MODULE_UART_TX = AUDIO_UART_TX;
+#endif
 
 struct AudioBus {
   i2s_chan_handle_t tx = nullptr;
@@ -18,7 +36,7 @@ struct AudioBus {
   const void* microphone = nullptr;
   bool txEnabled = false;
   bool rxEnabled = false;
-  HardwareSerial uart{2};
+  HardwareSerial uart{MODULE_UART_PORT};
 };
 
 inline AudioBus& audioBus() {
@@ -37,19 +55,45 @@ inline void destroyAudioBus() {
   b.uart.end();
 }
 
+// The module starts its I2S clocks only after it answers "SET MODE 1" (vendor
+// bluetooth_audio.cc waits up to 1 s); writing before that times out.
+inline bool waitModeAck(HardwareSerial& uart) {
+  constexpr unsigned long ACK_TIMEOUT_MS = 1000;
+  char line[48];
+  size_t len = 0;
+  const unsigned long start = millis();
+  while (millis() - start < ACK_TIMEOUT_MS) {
+    while (uart.available() > 0) {
+      const int c = uart.read();
+      if (c != '\r' && c != '\n') {
+        if (len < sizeof(line) - 1) line[len++] = static_cast<char>(c);
+        continue;
+      }
+      line[len] = '\0';
+      len = 0;
+      if (strstr(line, "ERROR") || strstr(line, "FAIL")) return false;
+      if (strstr(line, "SET MODE 1")) return true;
+    }
+    delay(10);
+  }
+  return false;
+}
+
 inline bool acquireAudio(const void* owner, bool input) {
   auto& b = audioBus();
   const void*& slot = input ? b.microphone : b.speaker;
   if (slot) return slot == owner;
   if (!b.tx) {
-    if (!ensureBooted() || !setAmplifier(false)) return false;
-    // Vendor InitializeBTAudio/BtDefaultModeTask: UART2, mode 1 supplies clocks.
-    b.uart.begin(115200, SERIAL_8N1, 47, 48);
+    if (!moduleBooted() || !moduleAmplifier(false)) return false;
+    // Vendor InitializeBTAudio/BtDefaultModeTask: mode 1 makes the module supply the clocks.
+    b.uart.begin(115200, SERIAL_8N1, MODULE_UART_RX, MODULE_UART_TX);
     if (b.uart.print("AT+RX=2\r\n") != 9) { b.uart.end(); return false; }
     b.uart.flush();
     delay(700);
-    if (b.uart.print("AT+MODE=1\r\n") != 11) { b.uart.end(); return false; }
-    b.uart.flush();
+    if (b.uart.print("AT+MODE=1\r\n") != 11 || !waitModeAck(b.uart)) {
+      b.uart.end();
+      return false;
+    }
 
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
     chan.auto_clear = true;

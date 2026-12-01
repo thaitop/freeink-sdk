@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <vector>
 using namespace freeink::metalio;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+using freeink::metalioplus::PIN_AMP_ENABLE;
+#endif
 static std::vector<uint8_t> wav(uint32_t rate, uint16_t channels, std::initializer_list<int16_t> pcm) {
   std::vector<uint8_t> b;
   auto u16 = [&](uint16_t v) { b.push_back(v); b.push_back(v >> 8); };

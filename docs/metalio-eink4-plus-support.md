@@ -24,9 +24,10 @@ where [Verification](#verification) says otherwise.
 | SC7A20H, 0x19 | [Imu](metalio-accelerometer.md): XYZ acceleration; accelerometer only, no gyroscope |
 | Warm/cool frontlight | FrontlightManager: two 10-bit LEDC channels, full duty range and vendor warm/cool mix |
 | Motor on TCA9555 P0.3 | [HapticManager](haptics.md): three software PWM drive levels, pulses and patterns |
+| BH1098G Bluetooth audio module, NS4150 amplifier | [AudioManager](metalio-audio.md): speaker, 16 kHz 16-bit WAV; not yet checked on a physical unit |
 
-Touch, RTC, haptics, IMU, frontlight, the battery gauge and SDMMC enable
-automatically. Set `USE_BLOCK_DEVICE_INTERFACE=1` for SdFat's SDMMC
+Touch, RTC, haptics, IMU, frontlight, the battery gauge, SDMMC and the speaker
+capability enable automatically (link `AudioManager` for the speaker). Set `USE_BLOCK_DEVICE_INTERFACE=1` for SdFat's SDMMC
 block-device interface and `BOARD_HAS_PSRAM`; the panel buffers live in PSRAM.
 
 USB mass storage (`UsbMassStorage`) is opt-in with `FREEINK_CAP_USB_MSC=1`. The
@@ -35,9 +36,9 @@ Serial/JTAG, so no PHY handoff is needed: while the drive is up, GPIO36 (the
 ANA_SW analog switch) is driven low to route the USB-C port to the OTG PHY, and
 high again afterwards, as the vendor does.
 
-Not supported yet: the BH1098G Bluetooth audio module (speaker and microphone),
-the 4G modem and the camera connector. The charger is left as the hardware
-configures it.
+Not supported yet: the audio module's microphone (`FREEINK_CAP_MIC` stays
+off), Bluetooth headphones, the 4G modem and the camera connector. The charger
+is left as the hardware configures it.
 
 ## Pins
 
@@ -51,6 +52,7 @@ configures it.
 | SDMMC | CLK24, CMD25, D0–D3 = GPIO20–23; 4-bit |
 | Keys | BOOT GPIO61 → confirm; expander P1.0 volume up, P1.1 volume down, P1.7 power (all active low) |
 | Frontlight | Cool GPIO6, warm GPIO7 |
+| Audio module | I²S BCLK42, WS43, DOUT44, DIN45 (ESP32 is slave); UART1 TX39/RX38 at 115200 |
 | Expander outputs | P0.3 motor, P0.4 amplifier, P0.5 screen power, P1.3 power-switch pulse, P1.4 radio rail |
 
 Expander pin names such as P1.2 mean bit 10, not ESP GPIO numbers. The panel
@@ -60,12 +62,12 @@ power line on P0.5 is shared with the camera, and touch reset on P1.2 with the
 ## Startup and power
 
 `BoardConfig::holdPowerRails()`, the EPDiy board glue, InputManager,
-HapticManager and Imu call the idempotent `metalioplus::ensureBooted()`. It
+HapticManager, Imu and the audio backend call the idempotent `metalioplus::ensureBooted()`. It
 enables the I²C bus lock, powers the screen rail (P0.5) and the radio rail
 (P1.4), leaves the TPS65185 asleep and gives the FT6336U a clean reset, then
 waits the 300 ms the touch controller needs. The radio rail must stay on:
-besides the 4G modem, Bluetooth audio module and amplifier, which the SDK does
-not drive, it supplies the TPS65185, which stops answering at 0x68 when the
+besides the 4G modem, which the SDK does not drive, and the Bluetooth audio
+module and amplifier, it supplies the TPS65185, which stops answering at 0x68 when the
 rail is low. The idle modem on it costs about 11 mA.
 
 To sleep, finish display and storage work, call `display.deepSleep()`, then
@@ -268,9 +270,10 @@ Not yet checked: the power-off fallback (`prepareKeyWake()`, the INT wake and
 the `powerKeyHeld()` re-sleep), which runs only if the switch fails to cut
 power; GPIO2's idle level with the accelerometer present; current while powered
 off; accelerometer readings and axis orientation (CrossPoint does not use an
-accelerometer without a gyroscope); the rotate and two-finger swipe gestures.
-FreeInk's existing host suites pass with these changes; no host tests exist yet
-for this board.
+accelerometer without a gyroscope); the rotate and two-finger swipe gestures;
+the speaker (module clocks, volume, repeated start and stop, idle current).
+FreeInk's existing host suites pass with these changes. Plus builds of the
+audio host tests run in `libs/hardware/AudioManager/test/host/run_metalio.sh`.
 
 ## Touch capture during UI stalls
 
