@@ -6,6 +6,7 @@
 #include <MetalioPlusEpdBoard.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_system.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -68,6 +69,14 @@ void powerOffLocked() {
 void powerOffTimerFired(void*) {
   // A frame in progress holds the lock and re-arms the timer when it ends.
   if (xSemaphoreTake(g_powerLock, 0) != pdTRUE) return;
+  powerOffLocked();
+  xSemaphoreGive(g_powerLock);
+}
+
+// esp_restart() resets the CPU but not the TCA9555, so rails held up by the
+// timer would stay on through the reboot. Drop them first.
+void powerOffBeforeRestart() {
+  if (xSemaphoreTake(g_powerLock, pdMS_TO_TICKS(2000)) != pdTRUE) return;
   powerOffLocked();
   xSemaphoreGive(g_powerLock);
 }
@@ -282,6 +291,7 @@ void EpdiyDriver::begin(EpdBus& bus) {
   g_powerLock = xSemaphoreCreateMutex();
   const esp_timer_create_args_t timerArgs = {.callback = powerOffTimerFired, .name = "epd_power_off"};
   esp_timer_create(&timerArgs, &g_powerOffTimer);
+  esp_register_shutdown_handler(powerOffBeforeRestart);
   // EPD_LUT_64K selects the S31 pixel-pair lookup; the 1K lookup underruns the
   // LCD stream on this panel (see libs/display/Epdiy/NOTICE.md).
   epd_init(&metalioplus::epdBoard(), &E0470A14_AF, EPD_LUT_64K);
