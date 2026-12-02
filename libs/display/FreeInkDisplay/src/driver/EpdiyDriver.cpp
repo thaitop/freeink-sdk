@@ -56,7 +56,14 @@ RefreshMode g_baseMode = RefreshMode::Fast;
 // succession (typing, list scrolling) skip the ~85 ms power-up. EPDiy advises
 // against holding VCOM on the glass, so the hold is kept short.
 constexpr uint64_t kPowerHoldUs = 1000 * 1000;
+// Frames that keep coming (an OTA progress bar) would hold VCOM on the glass
+// for their whole run and leave a lasting ghost. Once frames have followed
+// each other within kPowerHoldUs for this long, each frame drops the rails
+// until a pause of kPowerHoldUs ends the run.
+constexpr int64_t kMaxHeldRunUs = 2000 * 1000;
 bool g_powered = false;
+int64_t g_runStartUs = 0;
+int64_t g_lastFrameEndUs = 0;
 esp_timer_handle_t g_powerOffTimer = nullptr;
 SemaphoreHandle_t g_powerLock = nullptr;
 
@@ -190,6 +197,7 @@ void drawFront(Draw how) {
   xSemaphoreTake(g_powerLock, portMAX_DELAY);
   const int64_t startUs = esp_timer_get_time();
   esp_timer_stop(g_powerOffTimer);
+  if (startUs - g_lastFrameEndUs >= static_cast<int64_t>(kPowerHoldUs)) g_runStartUs = startUs;
   if (!g_powered) {
     epd_poweron();
     g_powered = true;
@@ -255,8 +263,14 @@ void drawFront(Draw how) {
     // Still failing: drive every pixel on the next frame.
     if (err != EPD_DRAW_SUCCESS) g_resyncPending = true;
   }
-  // The rails drop kPowerHoldUs after the last frame (see kPowerHoldUs).
-  esp_timer_start_once(g_powerOffTimer, kPowerHoldUs);
+  // The rails drop kPowerHoldUs after the last frame, or now in a long run
+  // of frames (see kMaxHeldRunUs).
+  g_lastFrameEndUs = esp_timer_get_time();
+  if (g_lastFrameEndUs - g_runStartUs >= kMaxHeldRunUs) {
+    powerOffLocked();
+  } else {
+    esp_timer_start_once(g_powerOffTimer, kPowerHoldUs);
+  }
   static const char* const kDrawNames[] = {"GC16 reinforced", "GC16 all", "tuned", "tuned clean",
                                            "tuned clean from front"};
   const int64_t endUs = esp_timer_get_time();
