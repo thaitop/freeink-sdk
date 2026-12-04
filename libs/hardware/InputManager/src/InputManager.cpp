@@ -605,8 +605,15 @@ uint8_t InputManager::getDigitalState() const {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (BoardConfig::isMetalioEInk4Plus()) {
     const uint16_t keys = freeink::metalioplus::readPressedKeys();
-    if (keys & (1u << freeink::metalioplus::PIN_VOLUME_UP)) state |= (1 << BTN_UP);
-    if (keys & (1u << freeink::metalioplus::PIN_VOLUME_DOWN)) state |= (1 << BTN_DOWN);
+    volumeKeysDown = 0;
+    if (keys & (1u << freeink::metalioplus::PIN_VOLUME_UP)) {
+      state |= (1 << BTN_UP);
+      volumeKeysDown |= 1;
+    }
+    if (keys & (1u << freeink::metalioplus::PIN_VOLUME_DOWN)) {
+      state |= (1 << BTN_DOWN);
+      volumeKeysDown |= 2;
+    }
   }
 #endif
 
@@ -633,6 +640,9 @@ uint8_t InputManager::getDigitalState() const {
 void InputManager::applyStateChange(const uint8_t state, const unsigned long currentTime) {
   pressedEvents = state & ~currentState;
   releasedEvents = currentState & ~state;
+  volumePressedEvents = 0;
+  if ((pressedEvents & (1 << BTN_UP)) && (volumeKeysDown & 1)) volumePressedEvents |= 1;
+  if ((pressedEvents & (1 << BTN_DOWN)) && (volumeKeysDown & 2)) volumePressedEvents |= 2;
 
   if (pressedEvents > 0 && currentState == 0) {
     buttonPressStart = currentTime;
@@ -806,6 +816,7 @@ void InputManager::update() {
 
   pressedEvents = 0;
   releasedEvents = 0;
+  volumePressedEvents = 0;
   touchPressedEvent = false;  // one-shot touch coord events, cleared each update()
   touchReleasedEvent = false;
   touchLongPressEvent = false;

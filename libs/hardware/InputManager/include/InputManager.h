@@ -52,6 +52,9 @@ class InputManager {
 
   // Press edge since the previous update().
   bool wasPressed(uint8_t buttonIndex) const;
+  // Press edge of a physical volume key (Metalio E-Ink4-Plus). Those keys also report
+  // BTN_UP/BTN_DOWN, like the bezel PREV/NEXT keys; this tells them apart.
+  bool wasVolumeKeyPressed(bool up) const { return volumePressedEvents & (up ? 1 : 2); }
 
   // Any button press edge since the previous update().
   bool wasAnyPressed() const;
@@ -497,6 +500,8 @@ class InputManager {
   uint8_t currentState;
   uint8_t lastState;
   uint8_t pressedEvents;
+  uint8_t volumePressedEvents = 0;      // bit 0 volume up, bit 1 volume down
+  mutable uint8_t volumeKeysDown = 0;   // raw volume keys of the last digital sample
   uint8_t releasedEvents;
   unsigned long lastDebounceTime;
   unsigned long buttonPressStart;
