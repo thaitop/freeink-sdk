@@ -1119,6 +1119,38 @@ void testListRowPainterSkipsHeaders() {
   CHECK_EQ(log.values[1], 2);
 }
 
+void testListRowPainterKeepsFixedHeight() {
+  FakeDrawTarget draw;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  InteractionBuffer<8> hits;
+  Frame<8> frame(draw, device, input, hits);
+  ListItem items[2]{};
+  for (int i = 0; i < 2; ++i) {
+    items[i].label = "A long title that wraps over many lines in a narrow list";
+    items[i].subtitle = "An author name that also wraps over several lines";
+    items[i].actionValue = static_cast<int16_t>(i);
+  }
+  RowPainterLog log;
+  log.paintValue = -2;  // never painted: fall back must still keep the height
+  ListProps props;
+  props.items = items;
+  props.count = 2;
+  props.action = 5;
+  props.rowHeight = 30;
+  props.rowPaddingY = 0;
+  props.labelText.maxLines = 6;
+  props.subtitleText.maxLines = 4;
+  props.scrollIndicator = false;
+  props.rowPainter = &recordRowPainter;
+  props.rowPainterCtx = &log;
+  list(frame, Rect{0, 0, 80, 400}, props);
+
+  CHECK_EQ(log.calls, 2);
+  CHECK_EQ(log.contents[0].height, 30);
+  CHECK_EQ(log.contents[1].height, 30);
+}
+
 void testListClampsBadTopIndex() {
   FakeDrawTarget draw;
   DeviceContext device = makeDevice();
@@ -6500,6 +6532,7 @@ int main() {
   testListRowPainterReplacesContent();
   testListRowPainterSeesSelectedStyle();
   testListRowPainterSkipsHeaders();
+  testListRowPainterKeepsFixedHeight();
   testListClampsBadTopIndex();
   testListItemsWindow();
   testListRowProvider();

@@ -88,7 +88,8 @@ struct ListProps {
   // Optional custom content for selectable rows, called after the row
   // background with the padded content rect and resolved style. Returning
   // true skips the icon, value and label; false keeps the normal layout.
-  // Header rows never call it. Set rowHeight to the painter's height.
+  // Header rows never call it. With rowHeight > 0, every row is exactly
+  // rowHeight tall, painted or not.
   bool (*rowPainter)(DrawTarget &target, Rect content, const ListItem &item,
                      const BoxStyle &style, void *ctx) = nullptr;
   void *rowPainterCtx = nullptr;
@@ -526,6 +527,8 @@ inline ListRowLayout measureListRow(const DrawTarget &target, AssetResolver *ass
   const int16_t textHeight = static_cast<int16_t>(result.labelHeight + result.subtitleHeight);
   const int16_t contentHeight = iconSize > textHeight ? iconSize : textHeight;
   if (result.height < contentHeight) result.height = contentHeight;
+  // A painter lays out inside rowHeight, so text never grows its row.
+  if (props.rowPainter && rowH > 0) result.height = rowH;
   return result;
 }
 
