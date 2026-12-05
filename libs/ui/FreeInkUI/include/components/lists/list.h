@@ -85,6 +85,13 @@ struct ListProps {
   // ignored when a provider is set.
   void (*rowProvider)(void *ctx, uint16_t index, ListItem &item) = nullptr;
   void *rowProviderCtx = nullptr;
+  // Optional custom content for selectable rows, called after the row
+  // background with the padded content rect and resolved style. Returning
+  // true skips the icon, value and label; false keeps the normal layout.
+  // Header rows never call it. Set rowHeight to the painter's height.
+  bool (*rowPainter)(DrawTarget &target, Rect content, const ListItem &item,
+                     const BoxStyle &style, void *ctx) = nullptr;
+  void *rowPainterCtx = nullptr;
   // First item index drawn at the top of the rect. The list is virtualized:
   // only the rows that fully fit inside the rect are laid out, drawn, and
   // registered for interaction. Use listVisibleRows()/listTopIndexFor() to
@@ -871,77 +878,84 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
 
     Rect content = row.inset(Insets{0, sidePad, 0, sidePad});
 
-    // Slot layout (mirrors settingRow): the label owns a "title band" and the
-    // icon and value align to it; the subtitle spans the full content width
-    // under the band so it never collides with the value.
-    labelStyle = textStyleWithForeground(labelStyle, style.foreground);
-    // The band holds every label line the height pre-pass measured (usually
-    // one); the subtitle and the row's growth both follow it.
-    const int16_t labelBlockH = layout.labelHeight;
-    // subH carries over from the sizing pass: the subtitle's wrapped height,
-    // or its single line height, or 0 without a subtitle.
-    Rect band = content;
-    if (item.subtitle) {
-      int16_t bandTop = static_cast<int16_t>(
-          content.y + (content.height - labelBlockH - subH) / 2);
-      if (bandTop < content.y)
-        bandTop = content.y;
-      band = Rect{content.x, bandTop, content.width, labelBlockH};
-    }
+    // A painted row has no label for the fitted underline to measure.
+    int16_t labelX = content.x;
+    int16_t availW = 0;
+    const bool painted = props.rowPainter &&
+                         props.rowPainter(frame.target(), content, item, style, props.rowPainterCtx);
+    if (!painted) {
+      // Slot layout (mirrors settingRow): the label owns a "title band" and the
+      // icon and value align to it; the subtitle spans the full content width
+      // under the band so it never collides with the value.
+      labelStyle = textStyleWithForeground(labelStyle, style.foreground);
+      // The band holds every label line the height pre-pass measured (usually
+      // one); the subtitle and the row's growth both follow it.
+      const int16_t labelBlockH = layout.labelHeight;
+      // subH carries over from the sizing pass: the subtitle's wrapped height,
+      // or its single line height, or 0 without a subtitle.
+      Rect band = content;
+      if (item.subtitle) {
+        int16_t bandTop = static_cast<int16_t>(
+            content.y + (content.height - labelBlockH - subH) / 2);
+        if (bandTop < content.y)
+          bandTop = content.y;
+        band = Rect{content.x, bandTop, content.width, labelBlockH};
+      }
 
-    const BitmapRef icon =
-        item.icon ? item.icon : resolveBitmap(frame.assets(), item.iconAsset);
-    if (icon) {
-      const int16_t iconSize = props.iconSize > 0
-                                   ? props.iconSize
-                                   : static_cast<int16_t>(icon.width);
-      // Centered on the full row content, not the title band: with a subtitle
-      // the icon belongs to the label+subtitle block as a whole. RTL mirrors
-      // the icon to the row's trailing (right) edge, matching
-      // BaseTheme::drawList's "title anchored right" convention, and shrinks
-      // content from that side instead so the label/value slots below
-      // reflow to the left of it.
-      const int16_t iconX = props.rtl
-          ? static_cast<int16_t>(content.x + content.width - iconSize)
-          : content.x;
-      Rect iconRect{
-          iconX,
-          static_cast<int16_t>(content.y + (content.height - iconSize) / 2),
-          iconSize, iconSize};
-      frame.target().bitmap(iconRect, icon, BitmapMode::Contain,
-                            style.foreground);
-      if (!props.rtl)
-        content.x = static_cast<int16_t>(content.x + iconSize + props.textGap);
-      content.width =
-          static_cast<int16_t>(content.width - iconSize - props.textGap);
-      band.x = content.x;
-      band.width = content.width;
-    }
+      const BitmapRef icon =
+          item.icon ? item.icon : resolveBitmap(frame.assets(), item.iconAsset);
+      if (icon) {
+        const int16_t iconSize = props.iconSize > 0
+                                     ? props.iconSize
+                                     : static_cast<int16_t>(icon.width);
+        // Centered on the full row content, not the title band: with a subtitle
+        // the icon belongs to the label+subtitle block as a whole. RTL mirrors
+        // the icon to the row's trailing (right) edge, matching
+        // BaseTheme::drawList's "title anchored right" convention, and shrinks
+        // content from that side instead so the label/value slots below
+        // reflow to the left of it.
+        const int16_t iconX = props.rtl
+            ? static_cast<int16_t>(content.x + content.width - iconSize)
+            : content.x;
+        Rect iconRect{
+            iconX,
+            static_cast<int16_t>(content.y + (content.height - iconSize) / 2),
+            iconSize, iconSize};
+        frame.target().bitmap(iconRect, icon, BitmapMode::Contain,
+                              style.foreground);
+        if (!props.rtl)
+          content.x = static_cast<int16_t>(content.x + iconSize + props.textGap);
+        content.width =
+            static_cast<int16_t>(content.width - iconSize - props.textGap);
+        band.x = content.x;
+        band.width = content.width;
+      }
 
-    // RTL: the value/toggle slot moves to the band's leading (left) edge and
-    // the label fills whatever remains on the trailing (right) edge, next to
-    // the icon -- computed below via labelX once the slot width is known.
-    drawListValueSlot(frame.target(), item, props, layout, style, band);
-    int16_t labelX = band.x;
-    int16_t availW = layout.labelWidth;
-    if (props.rtl)
-      labelX = static_cast<int16_t>(band.right() - availW);
+      // RTL: the value/toggle slot moves to the band's leading (left) edge and
+      // the label fills whatever remains on the trailing (right) edge, next to
+      // the icon -- computed below via labelX once the slot width is known.
+      drawListValueSlot(frame.target(), item, props, layout, style, band);
+      labelX = band.x;
+      availW = layout.labelWidth;
+      if (props.rtl)
+        labelX = static_cast<int16_t>(band.right() - availW);
 
-    if (props.rtl && !props.centerSingleLine)
-      labelStyle.align = TextAlign::Right;
-    if (item.subtitle) {
-      frame.target().text(Rect{labelX, band.y, availW, band.height}, item.label,
-                          labelStyle);
-      frame.target().text(
-          Rect{content.x, static_cast<int16_t>(band.y + band.height),
-               content.width, subH},
-          item.subtitle,
-          textStyleWithForeground(props.subtitleText, style.foreground));
-    } else {
-      if (props.centerSingleLine)
-        labelStyle.align = TextAlign::Center;
-      frame.target().text(Rect{labelX, band.y, availW, band.height}, item.label,
-                          labelStyle);
+      if (props.rtl && !props.centerSingleLine)
+        labelStyle.align = TextAlign::Right;
+      if (item.subtitle) {
+        frame.target().text(Rect{labelX, band.y, availW, band.height}, item.label,
+                            labelStyle);
+        frame.target().text(
+            Rect{content.x, static_cast<int16_t>(band.y + band.height),
+                 content.width, subH},
+            item.subtitle,
+            textStyleWithForeground(props.subtitleText, style.foreground));
+      } else {
+        if (props.centerSingleLine)
+          labelStyle.align = TextAlign::Center;
+        frame.target().text(Rect{labelX, band.y, availW, band.height}, item.label,
+                            labelStyle);
+      }
     }
 
     if (!partial && props.selectedIndex == static_cast<int16_t>(i) &&

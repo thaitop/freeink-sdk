@@ -1001,6 +1001,124 @@ void testListRevealActionTargetsOneRow() {
   CHECK_EQ(hits.route(tap).action, 5);
 }
 
+struct RowPainterLog {
+  int16_t values[8]{};
+  Rect contents[8]{};
+  Color foregrounds[8]{};
+  int calls = 0;
+  int16_t paintValue = -1;
+};
+
+bool recordRowPainter(DrawTarget&, Rect content, const ListItem& item, const BoxStyle& style, void* ctx) {
+  auto* log = static_cast<RowPainterLog*>(ctx);
+  if (log->calls < 8) {
+    log->values[log->calls] = item.actionValue;
+    log->contents[log->calls] = content;
+    log->foregrounds[log->calls] = style.foreground.color;
+  }
+  log->calls++;
+  return item.actionValue == log->paintValue;
+}
+
+void testListRowPainterReplacesContent() {
+  FakeDrawTarget draw;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  InteractionBuffer<8> hits;
+  Frame<8> frame(draw, device, input, hits);
+  static const uint8_t iconBits[72]{};
+  ListItem items[3]{};
+  for (int i = 0; i < 3; ++i) {
+    items[i].label = "Book";
+    items[i].icon = BitmapRef{iconBits, 24, 24};
+    items[i].actionValue = static_cast<int16_t>(i);
+  }
+  RowPainterLog log;
+  log.paintValue = 1;
+  ListProps props;
+  props.items = items;
+  props.count = 3;
+  props.action = 5;
+  props.rowHeight = 60;
+  props.scrollIndicator = false;
+  props.rowPainter = &recordRowPainter;
+  props.rowPainterCtx = &log;
+  list(frame, Rect{0, 0, 300, 200}, props);
+
+  CHECK_EQ(log.calls, 3);
+  CHECK_EQ(log.values[0], 0);
+  CHECK_EQ(log.values[1], 1);
+  CHECK_EQ(log.values[2], 2);
+  CHECK_EQ(log.contents[1].height, log.contents[0].height);
+  CHECK_EQ(log.contents[0].height, 60);
+  CHECK(log.contents[1].y > log.contents[0].y);
+  CHECK_EQ(draw.countKind(FakeDrawTarget::Op::Text), 2u);
+  CHECK_EQ(draw.countKind(FakeDrawTarget::Op::Bitmap), 2u);
+  CHECK_EQ(hits.count(), 3u);
+}
+
+void testListRowPainterSeesSelectedStyle() {
+  FakeDrawTarget draw;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  InteractionBuffer<8> hits;
+  Frame<8> frame(draw, device, input, hits);
+  ListItem items[2]{};
+  for (int i = 0; i < 2; ++i) {
+    items[i].label = "Book";
+    items[i].actionValue = static_cast<int16_t>(i);
+  }
+  RowPainterLog log;
+  ListProps props;
+  props.items = items;
+  props.count = 2;
+  props.action = 5;
+  props.rowHeight = 40;
+  props.selectedIndex = 0;
+  props.scrollIndicator = false;
+  props.rowStyles = defaultListRowStyles();
+  props.rowStyles.normal.foreground = Paint::solid(Color::Black);
+  props.rowStyles.selected.background = Paint::solid(Color::Black);
+  props.rowStyles.selected.foreground = Paint::solid(Color::White);
+  props.rowPainter = &recordRowPainter;
+  props.rowPainterCtx = &log;
+  list(frame, Rect{0, 0, 300, 200}, props);
+
+  CHECK_EQ(log.calls, 2);
+  CHECK(log.foregrounds[0] == Color::White);
+  CHECK(log.foregrounds[1] == Color::Black);
+}
+
+void testListRowPainterSkipsHeaders() {
+  FakeDrawTarget draw;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  InteractionBuffer<8> hits;
+  Frame<8> frame(draw, device, input, hits);
+  ListItem items[3]{};
+  items[0].label = "A";
+  items[0].isHeader = true;
+  items[0].actionValue = 7;
+  for (int i = 1; i < 3; ++i) {
+    items[i].label = "Book";
+    items[i].actionValue = static_cast<int16_t>(i);
+  }
+  RowPainterLog log;
+  ListProps props;
+  props.items = items;
+  props.count = 3;
+  props.action = 5;
+  props.rowHeight = 40;
+  props.scrollIndicator = false;
+  props.rowPainter = &recordRowPainter;
+  props.rowPainterCtx = &log;
+  list(frame, Rect{0, 0, 300, 200}, props);
+
+  CHECK_EQ(log.calls, 2);
+  CHECK_EQ(log.values[0], 1);
+  CHECK_EQ(log.values[1], 2);
+}
+
 void testListClampsBadTopIndex() {
   FakeDrawTarget draw;
   DeviceContext device = makeDevice();
@@ -6379,6 +6497,9 @@ int main() {
   testListHelpers();
   testListVirtualization();
   testListRevealActionTargetsOneRow();
+  testListRowPainterReplacesContent();
+  testListRowPainterSeesSelectedStyle();
+  testListRowPainterSkipsHeaders();
   testListClampsBadTopIndex();
   testListItemsWindow();
   testListRowProvider();
